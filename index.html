@@ -1,0 +1,1572 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Who Killed My Packet? — A Cloud Detective Investigation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Oswald:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap"
+    rel="stylesheet">
+  <style>
+    :root {
+      --black: #050505;
+      --black-2: #0d0d0d;
+      --black-3: #141414;
+      --red: #e50914;
+      --red-dim: #7a0a10;
+      --red-glow: rgba(229, 9, 20, 0.55);
+      --white: #f5f5f1;
+      --gray: #8c8c8c;
+      --gray-dim: #555;
+      --green: #2ecc71;
+      --line: rgba(245, 245, 241, 0.12);
+      --gold: #c9a84c;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      background: var(--black);
+      color: var(--white);
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* film grain + vignette overlay */
+    .grain {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 9999;
+      opacity: 0.05;
+      mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    .vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 9998;
+      background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.75) 100%);
+    }
+
+    .eyebrow {
+      font-family: 'Oswald', sans-serif;
+      text-transform: uppercase;
+      letter-spacing: 0.35em;
+      font-size: 0.72rem;
+      color: var(--red);
+      font-weight: 600;
+    }
+
+    .display {
+      font-family: 'Bebas Neue', sans-serif;
+      letter-spacing: 0.02em;
+      line-height: 0.95;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    ::selection {
+      background: var(--red);
+      color: var(--white);
+    }
+
+    /* ---------------- SPLASH ---------------- */
+    #splash {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      cursor: pointer;
+      transition: opacity 1s ease, visibility 1s ease;
+    }
+
+    #splash.hide {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .splash-mark {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: clamp(3rem, 10vw, 7rem);
+      color: var(--red);
+      letter-spacing: 0.15em;
+      opacity: 0;
+      animation: flashIn 2.2s ease forwards;
+      text-shadow: 0 0 40px var(--red-glow);
+    }
+
+    @keyframes flashIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.8);
+        letter-spacing: 0.6em;
+      }
+
+      35% {
+        opacity: 1;
+        transform: scale(1);
+        letter-spacing: 0.15em;
+      }
+
+      60% {
+        opacity: 1;
+      }
+
+      100% {
+        opacity: 1;
+      }
+    }
+
+    .splash-sub {
+      font-family: 'Oswald', sans-serif;
+      color: var(--gray);
+      letter-spacing: 0.4em;
+      font-size: 0.75rem;
+      margin-top: 1.2rem;
+      text-transform: uppercase;
+      opacity: 0;
+      animation: fadeUp 1s ease 2.4s forwards;
+    }
+
+    .splash-enter {
+      margin-top: 3.5rem;
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.8rem;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: var(--white);
+      border: 1px solid var(--gray-dim);
+      padding: 0.9rem 2rem;
+      opacity: 0;
+      animation: fadeUp 1s ease 3.2s forwards;
+    }
+
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(14px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .splash-enter:hover {
+      border-color: var(--red);
+      color: var(--red);
+    }
+
+    /* ---------------- LAYOUT ---------------- */
+    section {
+      position: relative;
+      padding: 9vh 6vw;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .center {
+      text-align: center;
+    }
+
+    .reveal {
+      opacity: 0;
+      transform: translateY(30px);
+      transition: opacity 0.9s ease, transform 0.9s ease;
+    }
+
+    .reveal.in {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* progress rail */
+    #rail {
+      position: fixed;
+      right: 22px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 500;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    #rail .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--gray-dim);
+      transition: all 0.4s ease;
+      cursor: pointer;
+      position: relative;
+    }
+
+    #rail .dot.active {
+      background: var(--red);
+      box-shadow: 0 0 10px var(--red-glow);
+      transform: scale(1.4);
+    }
+
+    @media (max-width:800px) {
+      #rail {
+        display: none;
+      }
+    }
+
+    /* ---------------- ACT 1 : CRIME SCENE ---------------- */
+    .act-tag {
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.85rem;
+      letter-spacing: 0.3em;
+      color: var(--gray);
+      text-transform: uppercase;
+    }
+
+    .headline-huge {
+      font-size: clamp(2.6rem, 7vw, 5.5rem);
+      color: var(--white);
+      margin-top: 0.4rem;
+    }
+
+    .headline-huge .accent {
+      color: var(--red);
+    }
+
+    .case-card {
+      margin-top: 3rem;
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, var(--black-2), var(--black-3));
+      padding: 2.2rem;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .case-card::before {
+      content: "CLASSIFIED";
+      position: absolute;
+      top: 14px;
+      right: -38px;
+      background: var(--red);
+      color: #fff;
+      font-family: 'Oswald';
+      font-size: 0.65rem;
+      letter-spacing: 0.2em;
+      padding: 4px 44px;
+      transform: rotate(35deg);
+      font-weight: 700;
+    }
+
+    .case-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2rem;
+      margin-top: 1.4rem;
+    }
+
+    @media(max-width:700px) {
+      .case-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .case-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 0.55rem 0;
+      border-bottom: 1px dashed var(--line);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.9rem;
+    }
+
+    .case-row span:first-child {
+      color: var(--gray);
+    }
+
+    .status-failed {
+      color: var(--red);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    .status-ok {
+      color: var(--green);
+      font-weight: 600;
+    }
+
+    .browser-mock {
+      margin-top: 2.6rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #111;
+    }
+
+    .browser-bar {
+      background: #1b1b1b;
+      padding: 10px 14px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .browser-bar span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #333;
+      display: inline-block;
+    }
+
+    .browser-url {
+      margin-left: 10px;
+      background: #0a0a0a;
+      color: var(--gray);
+      font-family: 'JetBrains Mono';
+      font-size: 0.75rem;
+      padding: 4px 12px;
+      border-radius: 4px;
+      flex: 1;
+    }
+
+    .browser-body {
+      padding: 3.5rem 2rem;
+      text-align: center;
+      color: #bbb;
+      font-family: 'Inter';
+    }
+
+    .browser-body h3 {
+      font-size: 1.3rem;
+      color: var(--white);
+      margin-bottom: 0.5rem;
+    }
+
+    .whisper {
+      margin-top: 3rem;
+      font-family: 'Bebas Neue';
+      font-size: clamp(1.6rem, 4vw, 2.6rem);
+      color: var(--white);
+      border-left: 4px solid var(--red);
+      padding-left: 1.2rem;
+    }
+
+    /* ---------------- DETECTIVE RULE ---------------- */
+    .rule-box {
+      margin-top: 1rem;
+      background: var(--black-2);
+      border: 1px solid var(--line);
+      padding: 2.4rem;
+      display: flex;
+      gap: 2rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .rule-box .num {
+      font-family: 'Bebas Neue';
+      font-size: 4rem;
+      color: var(--red);
+      line-height: 1;
+    }
+
+    .rule-box p {
+      color: var(--gray);
+      max-width: 520px;
+      font-size: 1.02rem;
+      line-height: 1.6;
+    }
+
+    .rule-box strong {
+      color: var(--white);
+    }
+
+    /* ---------------- SUSPECT BOARD ---------------- */
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1.1rem;
+      margin-top: 2.5rem;
+    }
+
+    @media(max-width:900px) {
+      .board-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .suspect {
+      background: var(--black-2);
+      border: 1px solid var(--line);
+      padding: 1.6rem 1.2rem;
+      text-align: center;
+      position: relative;
+      transition: all 0.35s ease;
+      cursor: default;
+      min-height: 170px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    .suspect .id {
+      font-family: 'JetBrains Mono';
+      font-size: 0.65rem;
+      color: var(--gray-dim);
+      position: absolute;
+      top: 10px;
+      left: 12px;
+    }
+
+    .suspect .silhouette {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: #1c1c1c;
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Bebas Neue';
+      font-size: 1.4rem;
+      color: var(--gray-dim);
+    }
+
+    .suspect .name {
+      font-family: 'Oswald';
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+    }
+
+    .suspect .tag {
+      font-family: 'JetBrains Mono';
+      font-size: 0.65rem;
+      color: var(--gray);
+      letter-spacing: 0.05em;
+    }
+
+    .suspect.cleared {
+      border-color: rgba(46, 204, 113, 0.35);
+    }
+
+    .suspect.cleared .tag {
+      color: var(--green);
+    }
+
+    .suspect.cleared .silhouette {
+      border-color: rgba(46, 204, 113, 0.4);
+      color: var(--green);
+    }
+
+    .suspect.guilty {
+      border-color: var(--red);
+      box-shadow: 0 0 26px rgba(229, 9, 20, 0.25);
+    }
+
+    .suspect.guilty .tag {
+      color: var(--red);
+      font-weight: 700;
+    }
+
+    .suspect.guilty .silhouette {
+      border-color: var(--red);
+      color: var(--red);
+    }
+
+    .suspect.pending .tag {
+      color: var(--gold);
+    }
+
+    /* ---------------- INTERROGATION ---------------- */
+    .interrogation-item {
+      border-top: 1px solid var(--line);
+      padding: 1.7rem 0;
+      cursor: pointer;
+    }
+
+    .interrogation-item:last-child {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .interr-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .interr-num {
+      font-family: 'Bebas Neue';
+      font-size: 1.6rem;
+      color: var(--red);
+      min-width: 2.2rem;
+    }
+
+    .interr-name {
+      font-family: 'Oswald';
+      font-size: 1.3rem;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      flex: 1;
+    }
+
+    .interr-plus {
+      font-family: 'Bebas Neue';
+      font-size: 1.6rem;
+      color: var(--gray);
+      transition: transform 0.3s ease;
+    }
+
+    .interrogation-item.open .interr-plus {
+      transform: rotate(45deg);
+      color: var(--red);
+    }
+
+    .interr-body {
+      max-height: 0;
+      overflow: hidden;
+      transition: max-height 0.5s ease;
+    }
+
+    .interrogation-item.open .interr-body {
+      max-height: 600px;
+    }
+
+    .interr-inner {
+      padding: 1.4rem 0 0.4rem 3.2rem;
+      color: var(--gray);
+      line-height: 1.75;
+      font-size: 0.98rem;
+    }
+
+    .interr-inner .q {
+      color: var(--white);
+      font-weight: 600;
+      margin-bottom: 0.3rem;
+    }
+
+    .interr-inner .verdict {
+      display: inline-block;
+      margin-top: 1rem;
+      font-family: 'Oswald';
+      font-size: 0.72rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      padding: 6px 16px;
+      border: 1px solid;
+    }
+
+    .v-notguilty {
+      color: var(--green);
+      border-color: var(--green);
+    }
+
+    .v-suspicious {
+      color: var(--red);
+      border-color: var(--red);
+    }
+
+    .v-innocent {
+      color: var(--gray);
+      border-color: var(--gray);
+    }
+
+    /* ---------------- PACKET JOURNEY ---------------- */
+    .journey-wrap {
+      margin-top: 3rem;
+      display: flex;
+      gap: 2.5rem;
+      align-items: flex-start;
+    }
+
+    @media(max-width:800px) {
+      .journey-wrap {
+        flex-direction: column;
+      }
+    }
+
+    .journey-track {
+      flex: 1;
+      position: relative;
+      padding-left: 34px;
+    }
+
+    .journey-line {
+      position: absolute;
+      left: 9px;
+      top: 6px;
+      bottom: 6px;
+      width: 2px;
+      background: var(--line);
+    }
+
+    .journey-fill {
+      position: absolute;
+      left: 9px;
+      top: 6px;
+      width: 2px;
+      height: 0%;
+      background: var(--red);
+      box-shadow: 0 0 12px var(--red-glow);
+      transition: height 0.6s ease;
+    }
+
+    .checkpoint {
+      position: relative;
+      padding: 1.1rem 0 1.1rem 1.4rem;
+      opacity: 0.35;
+      transition: opacity 0.4s ease;
+    }
+
+    .checkpoint.active {
+      opacity: 1;
+    }
+
+    .checkpoint::before {
+      content: "";
+      position: absolute;
+      left: -30px;
+      top: 1.3rem;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--black);
+      border: 2px solid var(--gray-dim);
+      transition: all 0.4s ease;
+    }
+
+    .checkpoint.active::before {
+      border-color: var(--red);
+      background: var(--red);
+      box-shadow: 0 0 10px var(--red-glow);
+    }
+
+    .checkpoint.pass::before {
+      border-color: var(--green);
+      background: var(--green);
+      box-shadow: 0 0 10px rgba(46, 204, 113, 0.5);
+    }
+
+    .checkpoint.dead::before {
+      border-color: var(--red);
+      background: var(--red);
+    }
+
+    .cp-name {
+      font-family: 'Oswald';
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-size: 1.02rem;
+    }
+
+    .cp-q {
+      font-family: 'JetBrains Mono';
+      font-size: 0.75rem;
+      color: var(--gray);
+      margin-top: 0.2rem;
+    }
+
+    .cp-result {
+      font-family: 'Oswald';
+      font-size: 0.72rem;
+      letter-spacing: 0.15em;
+      margin-top: 0.4rem;
+      display: none;
+    }
+
+    .checkpoint.pass .cp-result {
+      display: inline-block;
+      color: var(--green);
+    }
+
+    .checkpoint.dead .cp-result {
+      display: inline-block;
+      color: var(--red);
+      font-weight: 700;
+    }
+
+    .journey-side {
+      flex: 0 0 280px;
+    }
+
+    .replay-btn {
+      width: 100%;
+      background: var(--red);
+      color: #fff;
+      border: none;
+      padding: 1rem;
+      font-family: 'Oswald';
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: background 0.3s ease;
+    }
+
+    .replay-btn:hover {
+      background: #b70710;
+    }
+
+    .replay-btn:disabled {
+      background: #3a3a3a;
+      cursor: not-allowed;
+    }
+
+    .packet-status {
+      margin-top: 1.2rem;
+      background: var(--black-2);
+      border: 1px solid var(--line);
+      padding: 1.2rem;
+      font-family: 'JetBrains Mono';
+      font-size: 0.78rem;
+      color: var(--gray);
+      min-height: 90px;
+      line-height: 1.6;
+    }
+
+    .packet-status .live {
+      color: var(--red);
+    }
+
+    /* ---------------- ROUTE TABLE REVEAL ---------------- */
+    .rt-table {
+      margin-top: 2rem;
+      width: 100%;
+      border-collapse: collapse;
+      font-family: 'JetBrains Mono';
+      font-size: 0.85rem;
+    }
+
+    .rt-table th,
+    .rt-table td {
+      border: 1px solid var(--line);
+      padding: 0.8rem 1rem;
+      text-align: left;
+    }
+
+    .rt-table th {
+      color: var(--gray);
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-size: 0.72rem;
+    }
+
+    .rt-missing {
+      color: var(--red);
+    }
+
+    .rt-missing::after {
+      content: " ← MISSING";
+      font-family: 'Oswald';
+      font-size: 0.65rem;
+      letter-spacing: 0.1em;
+    }
+
+    /* ---------------- ARREST ---------------- */
+    #arrest {
+      background: #000;
+      text-align: center;
+      padding: 14vh 6vw;
+      position: relative;
+    }
+
+    .stamp {
+      display: inline-block;
+      border: 6px solid var(--red);
+      color: var(--red);
+      font-family: 'Bebas Neue';
+      font-size: clamp(2.4rem, 7vw, 5rem);
+      letter-spacing: 0.1em;
+      padding: 1rem 2.4rem;
+      transform: rotate(-6deg) scale(0.8);
+      opacity: 0;
+      transition: all 0.6s cubic-bezier(.2, 1.4, .4, 1);
+    }
+
+    .stamp.hit {
+      opacity: 1;
+      transform: rotate(-6deg) scale(1);
+    }
+
+    #arrest .sub-stamp {
+      margin-top: 1.4rem;
+      font-family: 'Oswald';
+      letter-spacing: 0.3em;
+      color: var(--gray);
+      text-transform: uppercase;
+      font-size: 0.85rem;
+      opacity: 0;
+      transition: opacity 1s ease 0.6s;
+    }
+
+    #arrest .sub-stamp.hit {
+      opacity: 1;
+    }
+
+    /* ---------------- TWIST ---------------- */
+    .twist-line {
+      font-family: 'Bebas Neue';
+      font-size: clamp(2rem, 5vw, 3.2rem);
+      text-align: center;
+      margin: 0 auto;
+      max-width: 820px;
+      line-height: 1.15;
+    }
+
+    .twist-line .no {
+      color: var(--red);
+    }
+
+    .responsibility-table {
+      margin-top: 2.5rem;
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .responsibility-table th,
+    .responsibility-table td {
+      padding: 1rem 1.2rem;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+
+    .responsibility-table th {
+      font-family: 'Oswald';
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      font-size: 0.72rem;
+      color: var(--gray);
+    }
+
+    .responsibility-table td:first-child {
+      font-family: 'Oswald';
+      letter-spacing: 0.03em;
+      color: var(--white);
+    }
+
+    .responsibility-table td:last-child {
+      font-family: 'JetBrains Mono';
+      font-size: 0.85rem;
+      color: var(--gray);
+    }
+
+    .responsibility-table tr:hover td {
+      background: rgba(229, 9, 20, 0.05);
+    }
+
+    .thesis {
+      margin-top: 3.5rem;
+      text-align: center;
+      font-family: 'Bebas Neue';
+      font-size: clamp(1.6rem, 4vw, 2.4rem);
+      color: var(--white);
+      max-width: 780px;
+      margin-left: auto;
+      margin-right: auto;
+      line-height: 1.3;
+    }
+
+    /* ---------------- CREDITS ---------------- */
+    #credits {
+      text-align: center;
+    }
+
+    .credits-list {
+      margin-top: 2.5rem;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.9rem;
+      text-align: left;
+      max-width: 760px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    @media(max-width:700px) {
+      .credits-list {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .credit-row {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+      padding: 0.7rem 0.2rem;
+      font-family: 'JetBrains Mono';
+      font-size: 0.82rem;
+    }
+
+    .credit-row span:first-child {
+      color: var(--gray);
+    }
+
+    .credit-row span:last-child {
+      color: var(--white);
+      text-align: right;
+    }
+
+    .closing-quote {
+      margin-top: 4rem;
+      font-family: 'Bebas Neue';
+      font-size: clamp(1.8rem, 4.5vw, 2.8rem);
+      line-height: 1.25;
+      max-width: 900px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    .closing-quote .accent {
+      color: var(--red);
+    }
+
+    .closing-attr {
+      margin-top: 1.4rem;
+      font-family: 'Oswald';
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      font-size: 0.75rem;
+      color: var(--gray);
+    }
+
+    /* ---------------- FOOTER (BRAND) ---------------- */
+    footer.brand {
+      background: #000;
+      border-top: 1px solid rgba(201, 168, 76, 0.25);
+      padding: 4rem 6vw 3rem;
+      text-align: center;
+    }
+
+    footer.brand .vi-mark {
+      font-family: 'Bebas Neue';
+      font-size: 1.8rem;
+      letter-spacing: 0.25em;
+      color: var(--gold);
+    }
+
+    footer.brand .vi-tag {
+      font-family: 'Oswald';
+      font-size: 0.7rem;
+      letter-spacing: 0.35em;
+      color: #7a6a3a;
+      text-transform: uppercase;
+      margin-top: 0.6rem;
+    }
+
+    footer.brand .vi-line {
+      width: 40px;
+      height: 1px;
+      background: var(--gold);
+      margin: 1.2rem auto;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="grain"></div>
+  <div class="vignette"></div>
+
+  <!-- ============ SPLASH ============ -->
+  <div id="splash">
+    <div class="splash-mark">WHO KILLED<br>MY AWS Session?</div>
+    <div class="splash-sub">A Cloud Detective Investigation</div>
+    <div class="splash-enter">▶ Begin Investigation</div>
+  </div>
+
+  <div id="rail"></div>
+
+  <!-- ============ ACT 1 ============ -->
+  <section id="act1" data-rail="Act I">
+    <div class="reveal">
+      <div class="act-tag">Act I — The Crime · 21:55 PM</div>
+      <h1 class="headline-huge">Breaking News: <span class="accent">A Website Is Not Reachable.</span></h1>
+    </div>
+
+    <div class="case-card reveal">
+      <div class="case-grid">
+        <div>
+          <div class="case-row"><span>Victim</span><span class="mono">AWS Session</span></div>
+          <div class="case-row"><span>Mission</span><span>Reach an EC2 instance</span></div>
+          <div class="case-row"><span>Status</span><span class="status-failed">FAILED</span></div>
+        </div>
+        <div>
+          <div class="case-row"><span>Public IP</span><span class="status-ok">✅ Present</span></div>
+          <div class="case-row"><span>EC2 Instance</span><span class="status-ok">✅ Running</span></div>
+          <div class="case-row"><span>Application</span><span class="status-ok">✅ Started</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="browser-mock reveal">
+      <div class="browser-bar"><span></span><span></span><span></span>
+        <div class="browser-url">http://3.6.38.240</div>
+      </div>
+      <div class="browser-body">
+        <h3>This site can't be reached.</h3>
+        <p>3.6.38.240 took too long to respond.</p>
+      </div>
+    </div>
+
+    <div class="whisper reveal">"Everything was configured right. So — who killed our AWS session?"</div>
+  </section>
+
+  <!-- ============ DETECTIVE BRIEFING ============ -->
+  <section id="briefing">
+    <div class="rule-box reveal">
+      <div class="num">01</div>
+      <p>Today you are not AWS learners. You are <strong>Cloud Detectives.</strong><br><br>
+        Rule of the investigation: an AWS session survives only if <strong>every checkpoint</strong> on its journey says
+        <strong>YES.</strong> One <strong>NO</strong>, anywhere along the way, and it's a dead session. No exceptions,
+        no
+        partial credit.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ SUSPECT BOARD ============ -->
+  <section id="board" data-rail="The Board">
+    <div class="reveal">
+      <div class="eyebrow">Act II — The Suspect Board</div>
+      <h2 class="headline-huge" style="font-size:clamp(2rem,5vw,3.4rem); margin-top:0.6rem;">Eight suspects. One killer.
+        <span class="accent">Every one has an alibi worth checking.</span>
+      </h2>
+    </div>
+
+    <div class="board-grid reveal" id="boardGrid">
+      <div class="suspect" data-s="1"><span class="id">#01</span>
+        <div class="silhouette">?</div>
+        <div class="name">DNS</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="2"><span class="id">#02</span>
+        <div class="silhouette">?</div>
+        <div class="name">Internet Gateway</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="3"><span class="id">#03</span>
+        <div class="silhouette">?</div>
+        <div class="name">Route Table</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="4"><span class="id">#04</span>
+        <div class="silhouette">?</div>
+        <div class="name">Security Group</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="5"><span class="id">#05</span>
+        <div class="silhouette">?</div>
+        <div class="name">Network ACL</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="6"><span class="id">#06</span>
+        <div class="silhouette">?</div>
+        <div class="name">NAT Gateway</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="7"><span class="id">#07</span>
+        <div class="silhouette">?</div>
+        <div class="name">Linux Host</div>
+        <div class="tag">status pending</div>
+      </div>
+      <div class="suspect" data-s="8"><span class="id">#08</span>
+        <div class="silhouette">?</div>
+        <div class="name">Application</div>
+        <div class="tag">status pending</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ INTERROGATION ============ -->
+  <section id="interrogation" data-rail="Interrogation">
+    <div class="reveal">
+      <div class="eyebrow">Interrogation Room</div>
+      <h2 class="headline-huge" style="font-size:clamp(2rem,5vw,3.4rem); margin-top:0.6rem;">Tap a suspect. <span
+          class="accent">Hear them out.</span></h2>
+    </div>
+
+    <div class="reveal" style="margin-top:2rem;">
+
+      <div class="interrogation-item" data-s="1">
+        <div class="interr-head">
+          <div class="interr-num">01</div>
+          <div class="interr-name">DNS</div>
+          <div class="interr-plus">+</div>
+        </div>
+        <div class="interr-body">
+          <div class="interr-inner">
+            <div class="q">Can DNS kill an AWS Demo Website?</div>
+            DNS answers exactly one question: <em>where is the destination?</em> Nothing more. If DNS fails, the journey
+            never even starts — there's no IP to send the Website to. But AWS Session #387 already had an IP and was
+            already
+            inside AWS's network when it died. DNS finished its job long before the crime scene existed.
+            <div class="verdict v-notguilty">Not Guilty — Dismissed</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="interrogation-item" data-s="2">
+        <div class="interr-head">
+          <div class="interr-num">02</div>
+          <div class="interr-name">Internet Gateway</div>
+          <div class="interr-plus">+</div>
+        </div>
+        <div class="interr-body">
+          <div class="interr-inner">
+            <div class="q">How does the internet even enter a VPC?</div>
+            A VPC is sealed by default — it has no door to the outside world. The Internet Gateway (IGW) is that door.
+            Delete it, and nothing gets in, no matter how correct everything else is. But here's the twist: a Public IP
+            is only an <strong>identity</strong>, a name tag. The IGW is what gives that identity a physical path in.
+            Having one without the other is like having an address with no road leading to it.
+            <div class="verdict v-notguilty">Present & Attached — Cleared</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="interrogation-item" data-s="3">
+        <div class="interr-head">
+          <div class="interr-num">03</div>
+          <div class="interr-name">Route Table</div>
+          <div class="interr-plus">+</div>
+        </div>
+        <div class="interr-body">
+          <div class="interr-inner">
+            <div class="q">The packet reached AWS. Now what?</div>
+            A route table never says ALLOW or DENY — that's not its job. It only ever answers one question:
+            <strong>"where next?"</strong> Every packet arriving at a subnet checks this table for a matching path
+            forward. No match, no forwarding — the packet simply stops, silently, with no error thrown back to explain
+            why.
+            <div class="verdict v-suspicious">Prime Suspect</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="interrogation-item" data-s="4">
+        <div class="interr-head">
+          <div class="interr-num">04</div>
+          <div class="interr-name">Security Group</div>
+          <div class="interr-plus">+</div>
+        </div>
+        <div class="interr-body">
+          <div class="interr-inner">
+            <div class="q">Should every packet reaching EC2 just be accepted?</div>
+            Security Groups are <strong>stateful</strong> — they remember conversations. Allow an inbound request, and
+            the matching reply is auto-permitted on the way out, no explicit outbound rule required. But a Security
+            Group never creates routes and never translates addresses. It only ever decides one thing: can <em>this
+              specific resource</em> accept <em>this specific traffic</em>?
+            <div class="verdict v-suspicious">Possible Suspect</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="interrogation-item" data-s="5">
+        <div class="interr-head">
+          <div class="interr-num">05</div>
+          <div class="interr-name">Network ACL</div>
+          <div class="interr-plus">+</div>
+        </div>
+        <div class="interr-body">
+          <div class="interr-inner">
+            <div class="q">Why does the subnet need its own firewall too?</div>
+            Think of it as neighborhood security versus the Security Group's personal bodyguard. A NACL is
+            <strong>stateless</strong> — it checks inbound and outbound independently, with no memory of the
+            conversation. Allow traffic in, and you must separately allow the response out, or it never leaves. It's
+            entirely possible for a NACL to let a packet in and then quietly trap the reply forever.
+            <div class="verdict v-suspicious">Possible Suspect</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="interrogation-item" data-s="6">
+        <div class="interr-head">
+          <div class="interr-num">06</div>
+          <div class="interr-name">NAT Gateway</div>
+          <div class="interr-plus">+</div>
+        </div>
+        <div class="interr-body">
+          <div class="interr-inner">
+            <div class="q">Why can't an attacker start a connection through NAT?</div>
+            NAT only ever creates translation state for traffic that was <strong>initiated from inside</strong> the
+            private subnet. There's no mapping for unsolicited inbound traffic, which means no return path exists for it
+            either. It's a one-way door by design — brilliant for letting private instances reach the internet, useless
+            as an inbound entry point.
+            <div class="verdict v-innocent">Innocent in This Case</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============ ACT 3 : RECONSTRUCTION ============ -->
+  <section id="reconstruct" data-rail="Reconstruction">
+    <div class="reveal">
+      <div class="eyebrow">Act III — Reconstruct the Crime</div>
+      <h2 class="headline-huge" style="font-size:clamp(2rem,5vw,3.4rem); margin-top:0.6rem;">Replay <span
+          class="accent">Packet #387's</span> final journey.</h2>
+      <p style="color:var(--gray); margin-top:1rem; max-width:640px;">Every checkpoint must say YES. Press play, and
+        watch exactly where the trail goes cold.</p>
+    </div>
+
+    <div class="journey-wrap reveal">
+      <div class="journey-track">
+        <div class="journey-line"></div>
+        <div class="journey-fill" id="journeyFill"></div>
+        <div class="checkpoint" data-cp="0">
+          <div class="cp-name">Internet</div>
+          <div class="cp-q">origin: client request</div>
+        </div>
+        <div class="checkpoint" data-cp="1">
+          <div class="cp-name">Internet Gateway</div>
+          <div class="cp-q">can the internet reach this VPC?</div>
+          <div class="cp-result">YES</div>
+        </div>
+        <div class="checkpoint" data-cp="2">
+          <div class="cp-name">Route Table</div>
+          <div class="cp-q">where next?</div>
+          <div class="cp-result">NO ROUTE FOUND</div>
+        </div>
+        <div class="checkpoint" data-cp="3">
+          <div class="cp-name">Network ACL</div>
+          <div class="cp-q">can this subnet be crossed?</div>
+          <div class="cp-result">—</div>
+        </div>
+        <div class="checkpoint" data-cp="4">
+          <div class="cp-name">Security Group</div>
+          <div class="cp-q">can this resource accept it?</div>
+          <div class="cp-result">—</div>
+        </div>
+        <div class="checkpoint" data-cp="5">
+          <div class="cp-name">Linux Host</div>
+          <div class="cp-q">is the host accepting it?</div>
+          <div class="cp-result">—</div>
+        </div>
+        <div class="checkpoint" data-cp="6">
+          <div class="cp-name">Application</div>
+          <div class="cp-q">is someone listening?</div>
+          <div class="cp-result">—</div>
+        </div>
+      </div>
+      <div class="journey-side">
+        <button class="replay-btn" id="replayBtn">▶ Replay Packet #387</button>
+        <div class="packet-status" id="packetStatus">Standing by. Press replay to trace the packet's last known path.
+        </div>
+      </div>
+    </div>
+
+    <div class="reveal" style="margin-top:3rem;" id="rtReveal">
+      <div class="eyebrow">Evidence Recovered</div>
+      <h3
+        style="font-family:'Oswald'; font-size:1.1rem; letter-spacing:0.05em; margin-top:0.6rem; text-transform:uppercase; color:var(--white);">
+        Subnet Route Table — rtb-0387kill</h3>
+      <table class="rt-table">
+        <tr>
+          <th>Destination</th>
+          <th>Target</th>
+        </tr>
+        <tr>
+          <td>10.0.0.0/16</td>
+          <td>local</td>
+        </tr>
+        <tr>
+          <td class="rt-missing">0.0.0.0/0</td>
+          <td class="rt-missing">igw-xxxx</td>
+        </tr>
+      </table>
+      <p style="color:var(--gray); margin-top:1rem; max-width:640px;">The packet reached AWS successfully. It simply had
+        nowhere left to go. Not blocked. Not denied. <strong style="color:var(--white);">Just stranded.</strong></p>
+    </div>
+  </section>
+
+  <!-- ============ ACT 4 : ARREST ============ -->
+  <section id="arrest" data-rail="The Arrest">
+    <div class="stamp" id="stamp1">GUILTY</div><br>
+    <div class="stamp" id="stamp2" style="margin-top:1.2rem; font-size:clamp(1.4rem,4vw,2.4rem); border-width:4px;">
+      ROUTE TABLE</div>
+    <div class="sub-stamp" id="stampSub">Case closed. Or is it?</div>
+  </section>
+
+  <!-- ============ ACT 5 : TWIST ============ -->
+  <section id="twist" data-rail="The Twist">
+    <div class="reveal center">
+      <div class="eyebrow">Act V — The Plot Twist</div>
+      <p class="twist-line" style="margin-top:1.4rem;">Was the Route Table really <span class="no">the killer?</span>
+      </p>
+      <p class="twist-line" style="margin-top:1.6rem; font-size:clamp(1.4rem,3.5vw,2rem); color:var(--gray);">No.</p>
+      <p style="max-width:680px; margin:1.6rem auto 0; color:var(--gray); line-height:1.8; font-size:1.02rem;">
+        The Route Table did exactly what it was designed to do. It simply followed its configuration, faithfully,
+        silently, to the letter. The real failure was an <strong style="color:var(--white);">incomplete network
+          design</strong> — one missing route, authored by a human, weeks before Packet #387 ever existed. Not a broken
+        AWS service. A broken assumption.
+      </p>
+    </div>
+
+    <div class="reveal">
+      <table class="responsibility-table">
+        <tr>
+          <th>Component</th>
+          <th>The One Question It Answers</th>
+        </tr>
+        <tr>
+          <td>DNS</td>
+          <td>Where is it?</td>
+        </tr>
+        <tr>
+          <td>Internet Gateway</td>
+          <td>Can the internet reach this VPC at all?</td>
+        </tr>
+        <tr>
+          <td>Route Table</td>
+          <td>Where next?</td>
+        </tr>
+        <tr>
+          <td>Network ACL</td>
+          <td>Can this subnet be crossed, in each direction?</td>
+        </tr>
+        <tr>
+          <td>Security Group</td>
+          <td>Can this specific resource accept it?</td>
+        </tr>
+        <tr>
+          <td>Linux Host</td>
+          <td>Is the host accepting it at the kernel level?</td>
+        </tr>
+        <tr>
+          <td>Application</td>
+          <td>Is someone actually listening on that port?</td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="thesis reveal">Networking is not one decision.<br><span class="accent">It's a sequence of
+        decisions</span> — and any single NO ends the story.</div>
+  </section>
+
+  <!-- ============ CREDITS ============ -->
+  <section id="credits" data-rail="Credits">
+    <div class="reveal">
+      <div class="eyebrow">Final Scene</div>
+      <h2 class="headline-huge" style="font-size:clamp(2rem,5vw,3.4rem); margin-top:0.6rem;">Every suspect gets a <span
+          class="accent">future case.</span></h2>
+      <p style="color:var(--gray); margin-top:1rem; max-width:640px; margin-left:auto; margin-right:auto;">Today's
+        killer happened to be the Route Table. Tomorrow, it could be any name on this board.</p>
+    </div>
+
+    <div class="credits-list reveal">
+      <div class="credit-row"><span>DNS</span><span>Cleared today</span></div>
+      <div class="credit-row"><span>Internet Gateway</span><span>Cleared today</span></div>
+      <div class="credit-row"><span>Route Table</span><span style="color:var(--red);">Guilty today</span></div>
+      <div class="credit-row"><span>Security Group</span><span>Cleared today</span></div>
+      <div class="credit-row"><span>Network ACL</span><span>Cleared today</span></div>
+      <div class="credit-row"><span>NAT Gateway</span><span>Cleared today</span></div>
+      <div class="credit-row"><span>Linux Host</span><span style="color:var(--gold);">Dormant — watch closely</span>
+      </div>
+      <div class="credit-row"><span>Application</span><span style="color:var(--gold);">Dormant — watch closely</span>
+      </div>
+    </div>
+
+    <div class="closing-quote reveal">
+      "Great engineers don't troubleshoot services.<br>
+      They reconstruct <span class="accent">the journey of a packet</span>, one decision at a time."
+    </div>
+    <div class="closing-attr reveal">— Field Notes, Cloud Detective Unit</div>
+  </section>
+
+  <footer class="brand">
+    <div class="vi-mark">VOIDINFINITY ACADEMY</div>
+    <div class="vi-line"></div>
+    <div class="vi-tag">Transform to Transcend</div>
+  </footer>
+
+  <script>
+    // ---- splash ----
+    const splash = document.getElementById('splash');
+    splash.addEventListener('click', () =>
+    {
+      splash.classList.add('hide');
+      document.getElementById('act1').scrollIntoView({ behavior: 'smooth' });
+    });
+
+    // ---- scroll reveal ----
+    const io = new IntersectionObserver((entries) =>
+    {
+      entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); } });
+    }, { threshold: 0.15 });
+    document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+
+    // ---- rail nav ----
+    const railSections = document.querySelectorAll('section[data-rail]');
+    const rail = document.getElementById('rail');
+    railSections.forEach((sec, i) =>
+    {
+      const dot = document.createElement('div');
+      dot.className = 'dot';
+      dot.title = sec.dataset.rail;
+      dot.addEventListener('click', () => sec.scrollIntoView({ behavior: 'smooth' }));
+      rail.appendChild(dot);
+    });
+    const railDots = rail.querySelectorAll('.dot');
+    const railObserver = new IntersectionObserver((entries) =>
+    {
+      entries.forEach(entry =>
+      {
+        const idx = Array.from(railSections).indexOf(entry.target);
+        if (entry.isIntersecting) { railDots.forEach(d => d.classList.remove('active')); railDots[idx].classList.add('active'); }
+      });
+    }, { threshold: 0.4 });
+    railSections.forEach(s => railObserver.observe(s));
+
+    // ---- suspect board state map ----
+    const verdicts = {
+      1: { cls: 'cleared', tag: 'Not Guilty' },
+      2: { cls: 'cleared', tag: 'Cleared' },
+      3: { cls: 'guilty', tag: 'GUILTY' },
+      4: { cls: 'cleared', tag: 'Cleared' },
+      5: { cls: 'cleared', tag: 'Cleared' },
+      6: { cls: 'cleared', tag: 'Innocent' },
+      7: { cls: 'pending', tag: 'Dormant' },
+      8: { cls: 'pending', tag: 'Dormant' }
+    };
+
+    function markSuspect(id)
+    {
+      const card = document.querySelector('.suspect[data-s="' + id + '"]');
+      if (!card) return;
+      const v = verdicts[id];
+      card.classList.remove('cleared', 'guilty', 'pending');
+      card.classList.add(v.cls);
+      card.querySelector('.tag').textContent = v.tag;
+      card.querySelector('.silhouette').textContent = v.cls === 'guilty' ? '✕' : (v.cls === 'pending' ? '…' : '✓');
+    }
+
+    // ---- interrogation accordion ----
+    document.querySelectorAll('.interrogation-item').forEach(item =>
+    {
+      item.addEventListener('click', () =>
+      {
+        const wasOpen = item.classList.contains('open');
+        item.classList.toggle('open');
+        if (!wasOpen) { markSuspect(item.dataset.s); }
+      });
+    });
+
+    // mark dormant suspects (7,8) once board scrolls into view, since they're never interrogated
+    const boardObs = new IntersectionObserver((entries) =>
+    {
+      entries.forEach(e =>
+      {
+        if (e.isIntersecting) { markSuspect(7); markSuspect(8); boardObs.disconnect(); }
+      });
+    }, { threshold: 0.3 });
+    boardObs.observe(document.getElementById('board'));
+
+    // ---- packet journey replay ----
+    const replayBtn = document.getElementById('replayBtn');
+    const journeyFill = document.getElementById('journeyFill');
+    const checkpoints = document.querySelectorAll('.checkpoint');
+    const packetStatus = document.getElementById('packetStatus');
+    const totalCP = checkpoints.length - 1; // excluding "Internet" origin
+
+    const cpMessages = [
+      "Packet #387 departs the client.",
+      "IGW: connectivity confirmed. Packet enters the VPC.",
+      "Route Table consulted: destination 10.0.5.12 has NO matching route beyond local. Packet has nowhere to go.",
+      "— trace ends here —",
+      "— trace ends here —",
+      "— trace ends here —",
+      "— trace ends here —"
+    ];
+
+    replayBtn.addEventListener('click', () =>
+    {
+      replayBtn.disabled = true;
+      replayBtn.textContent = '● Tracing...';
+      checkpoints.forEach(cp => { cp.classList.remove('active', 'pass', 'dead'); const r = cp.querySelector('.cp-result'); if (r && r.textContent !== 'YES' && r.textContent !== 'NO ROUTE FOUND') r.textContent = '—'; });
+      journeyFill.style.height = '0%';
+      packetStatus.innerHTML = '<span class="live">● LIVE TRACE</span><br>Initializing packet capture...';
+
+      let step = 0;
+      const stepHeightPct = 100 / totalCP;
+
+      function next()
+      {
+        const cp = checkpoints[step];
+        cp.classList.add('active');
+        journeyFill.style.height = (step * stepHeightPct) + '%';
+        packetStatus.innerHTML = '<span class="live">● LIVE TRACE</span><br>' + cpMessages[step];
+
+        setTimeout(() =>
+        {
+          if (step === 2)
+          {
+            // Route Table kills it
+            cp.classList.remove('active');
+            cp.classList.add('dead');
+            journeyFill.style.height = (step * stepHeightPct) + '%';
+            packetStatus.innerHTML = '<span class="live" style="color:var(--red);">● TRACE TERMINATED</span><br>Cause of death: <strong style="color:#fff;">no default route (0.0.0.0/0) in the route table.</strong> Packet #387 never left the subnet boundary.';
+            replayBtn.disabled = false;
+            replayBtn.textContent = '↻ Replay Again';
+            document.getElementById('rtReveal').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() =>
+            {
+              document.getElementById('arrest').scrollIntoView({ behavior: 'smooth' });
+              triggerArrest();
+            }, 2200);
+            return;
+          }
+          cp.classList.remove('active');
+          cp.classList.add('pass');
+          step++;
+          if (step < checkpoints.length) { next(); }
+        }, 900);
+      }
+      next();
+    });
+
+    // ---- arrest stamps ----
+    let arrestFired = false;
+    function triggerArrest()
+    {
+      if (arrestFired) return;
+      arrestFired = true;
+      setTimeout(() => document.getElementById('stamp1').classList.add('hit'), 100);
+      setTimeout(() => document.getElementById('stamp2').classList.add('hit'), 500);
+      setTimeout(() => document.getElementById('stampSub').classList.add('hit'), 1100);
+    }
+    const arrestObs = new IntersectionObserver((entries) =>
+    {
+      entries.forEach(e => { if (e.isIntersecting) { triggerArrest(); } });
+    }, { threshold: 0.5 });
+    arrestObs.observe(document.getElementById('arrest'));
+  </script>
+
+</body>
+
+</html>
